@@ -184,6 +184,10 @@ async function fetchAll(){
   const rs = await sb('/rest/v1/stores?select=id,std_name,status,store_type,operator,city&order=id.asc');
   if(!rs.ok) throw new Error('门店表拉取失败 HTTP '+rs.status);
   const stores = await rs.json();
+  /* 🔴 2026-11-27：连锁只认 store_type='连锁'。
+     有赞里佛山两家直营店的数据会挂到直营门店 id 上，不过滤会混进连锁周报。 */
+  const NON_CHAIN = new Set(stores.filter(s => (s.store_type||'') && s.store_type!=='连锁').map(s => Number(s.id)));
+  if(NON_CHAIN.size) out = out.filter(o => !NON_CHAIN.has(Number(o.store_id)));
   let events = [];
   try{
     const re = await sb('/rest/v1/store_special_periods?select=*&order=start_date.desc');
@@ -200,6 +204,7 @@ async function fetchAll(){
       roff += 1000;
     }catch(e){ break; }
   }
+  if(NON_CHAIN.size) refunds = refunds.filter(r => !NON_CHAIN.has(Number(r.store_id)));
   return {orders:out, stores, events, refunds};
 }
 
