@@ -211,6 +211,10 @@ function money(x){
 const $=(id)=>document.getElementById(id);
 
 let ALL_ORDERS=[], ALL_STORES=[], OP_MAP={}, SPECIAL=[], ALL_REFUNDS=[], pctCell=(a,b)=> b?Math.round(a/b*100):0;
+/* 🔴 2026-11-27：连锁只认 store_type='连锁'的门店。
+   有赞里有两家佛山直营店的数据，导入后会挂到直营门店 id 上，
+   不过滤会让「连锁」里凭空多出两家直营店（琳琳 11 月反馈）。 */
+let NON_CHAIN_IDS=new Set();
 // 确认闸门：已确认日期集合 / 全量直营日期映射(含未确认,供日历红框) / 待确认日期列表
 let CONFIRMED_SET=new Set(), DIRECT_ALL={}, PENDING_DATES=[];
 
@@ -254,6 +258,9 @@ async function loadData(start,end){
   const rs=await sb('/rest/v1/stores?select=id,std_name,status,store_type,operator,city&order=id.asc');
   if(!rs.ok) throw new Error('门店表拉取失败 HTTP '+rs.status);
   ALL_STORES=await rs.json();
+  /* 🔴 剔除挂到非连锁门店（直营/陪跑）上的有赞核销行，见文件顶部说明 */
+  NON_CHAIN_IDS=new Set(ALL_STORES.filter(s=>(s.store_type||'') && s.store_type!=='连锁').map(s=>Number(s.id)));
+  if(NON_CHAIN_IDS.size) ALL_ORDERS=ALL_ORDERS.filter(o=>!(o.type==='连锁' && NON_CHAIN_IDS.has(Number(o.store_id))));
   const nameMap={}; ALL_STORES.forEach(s=>{ nameMap[(s.std_name||'').trim()]=s; });
   // 待确认日期（仅过去、有直营数据的），供顶部横幅提示
   const todayIso=new Date().toISOString().slice(0,10);
@@ -285,6 +292,8 @@ async function loadData(start,end){
   // 特殊营业周期（用于实际营业天数 + 门店标记）
   const sp=await sb('/rest/v1/store_special_periods?select=store_id,special_type,start_date,end_date');
   SPECIAL = sp.ok ? await sp.json() : [];
+  /* 退款明细同理：非连锁门店的退款不并入连锁 */
+  if(NON_CHAIN_IDS.size) ALL_REFUNDS=ALL_REFUNDS.filter(r=>!NON_CHAIN_IDS.has(Number(r.store_id)));
 }
 
 function overlapDays(r,start,end){
