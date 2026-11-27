@@ -74,6 +74,16 @@
   #appView.refund-mode .hint.mode-hint { border-left:4px solid #f43f5e; padding-left:12px; background:#fff5f5; color:#7f1d1d; }
   #appView.refund-mode .hint.mode-hint b { color:#be123c; }
   #appView.refund-mode .prog > div { background:#f43f5e; }
+  /* ===== 数据维护 · 删除已导入数据（2026-11-27） ===== */
+  .del-row { display:flex; gap:14px; align-items:flex-start; margin-top:14px; flex-wrap:wrap; }
+  .del-lb { flex:0 0 96px; font-size:13px; color:#334155; font-weight:600; padding-top:9px; }
+  .del-chk { display:inline-flex; align-items:center; gap:7px; font-size:13px; color:#334155; background:#f1f5f9; padding:8px 12px; border-radius:10px; cursor:pointer; user-select:none; }
+  .del-chk input { width:16px; height:16px; accent-color:#0a84ff; cursor:pointer; }
+  .del-date { padding:8px 10px; border:1px solid #dbe3ee; border-radius:10px; font-size:13px; color:#14213D; background:#fff; }
+  .del-tbl { width:100%; border-collapse:collapse; font-size:13px; }
+  .del-tbl th { background:#f1f5f9; color:#475569; font-size:12px; font-weight:600; padding:8px 10px; text-align:left; }
+  .del-tbl td { padding:7px 10px; border-top:1px solid #eef2f7; color:#14213D; }
+  .del-tbl td.num { text-align:right; font-variant-numeric:tabular-nums; }
 </style>
 <script src="theme.js"></script></head>
 <body>
@@ -222,6 +232,55 @@
       <div class="card-title">导入结果</div>
       <div id="resultBody" class="hint"></div>
     </div>
+
+    <!-- ================= 数据维护 · 删除已导入数据（2026-11-27 新增） ================= -->
+    <div class="card" style="margin-top:18px">
+      <div class="card-title" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;user-select:none" onclick="toggleDel()">
+        <span>数据维护 · 删除已导入数据</span>
+        <span id="delToggle" style="font-size:13px;font-weight:400;color:#8a8f9e">展开 ▾</span>
+      </div>
+      <div id="delBody" style="display:none">
+        <div class="msg err" style="margin:10px 0 6px">
+          <b>删除不可撤销。</b>删掉后这些日期在看板上会立刻变空白，必须重新导入账单才能恢复。
+          只删「连锁核销明细 / 退款明细」，<b>不影响门店档案，也不影响佛山直营的填报数据</b>。
+        </div>
+
+        <div class="del-row">
+          <label class="del-lb">删除哪张表</label>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;padding-top:1px">
+            <label class="del-chk"><input type="checkbox" id="delTblBill" checked /> 业绩账单（连锁核销明细）</label>
+            <label class="del-chk"><input type="checkbox" id="delTblRefund" /> 退款明细</label>
+          </div>
+        </div>
+
+        <div class="del-row">
+          <label class="del-lb">日期区间</label>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input type="date" id="delStart" class="del-date" />
+            <span style="color:#8a8f9e">至</span>
+            <input type="date" id="delEnd" class="del-date" />
+            <span class="hint" style="margin:0">按订单完成日判定，含首尾两天</span>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:12px;align-items:center;margin-top:16px;flex-wrap:wrap">
+          <button id="delPreviewBtn" class="primary">① 预览要删的数据</button>
+          <span class="hint" id="delHint" style="margin:0"></span>
+        </div>
+
+        <div id="delPreview" style="display:none;margin-top:16px"></div>
+
+        <div id="delConfirmBox" style="display:none;margin-top:16px;padding:14px 16px;background:#fff5f5;border:1px solid #fecaca;border-radius:12px">
+          <div style="font-size:13px;color:#991b1b;margin-bottom:10px">
+            确认无误请输入 <b>删除</b> 两个字再执行。当前登录：<b id="delWho"></b>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <input type="text" id="delConfirmInput" placeholder="输入：删除" style="width:150px;padding:8px 10px;border:1px solid #fecaca;border-radius:10px;font-size:13px" />
+            <button id="delExecBtn" style="background:#dc2626;border-color:#dc2626">② 执行删除</button>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -298,6 +357,217 @@ async function doLogin(){
 }
 $('lgBtn').addEventListener('click', doLogin);
 $('lgPwd').addEventListener('keydown', e => { if(e.key === 'Enter') doLogin(); });
+
+/* ==========================================================================
+   数据维护 · 删除已导入数据（2026-11-27 新增）
+   起因：有赞里有两家佛山直营店的账单数据，导入后挂到了直营门店 id 上；
+         连锁板块不该有直营店，运营需要自己删掉重导。
+   安全设计：① 必须选日期区间（不允许空区间=清表）
+             ② 先预览（行数 / 门店 / 金额 / 日期范围），看清了才出现执行区
+             ③ 必须手输「删除」两字，且执行人写进操作日志
+   ========================================================================== */
+const DEL_TABLES = {
+  bill:   { key:'chain_verify_orders', dateCol:'done_time', label:'连锁核销明细' },
+  refund: { key:'chain_refund_orders', dateCol:'done_date', label:'退款明细' }
+};
+let DEL_PREVIEW = null;
+
+function toggleDel(){
+  const b = $('delBody');
+  const on = (b.style.display === 'none');
+  b.style.display = on ? '' : 'none';
+  $('delToggle').textContent = on ? '收起 ▴' : '展开 ▾';
+  if(on) initDel();
+}
+function initDel(){
+  if(initDel.done) return;
+  initDel.done = true;
+  const d = new Date();
+  const ym = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
+  const last = new Date(d.getFullYear(), d.getMonth()+1, 0).getDate();
+  $('delStart').value = ym + '-01';
+  $('delEnd').value   = ym + '-' + String(last).padStart(2,'0');
+  $('delWho').textContent = (typeof userEmail === 'string' && userEmail) ? userEmail : '未知';
+  $('delPreviewBtn').addEventListener('click', doDelPreview);
+  $('delExecBtn').addEventListener('click', doDelExec);
+  $('delStart').addEventListener('change', resetDelPreview);
+  $('delEnd').addEventListener('change', resetDelPreview);
+  $('delTblBill').addEventListener('change', resetDelPreview);
+  $('delTblRefund').addEventListener('change', resetDelPreview);
+}
+function resetDelPreview(){
+  DEL_PREVIEW = null;
+  $('delPreview').style.display = 'none';
+  $('delConfirmBox').style.display = 'none';
+  $('delHint').textContent = '';
+}
+function delEndNext(end){
+  const d = new Date(end + 'T00:00:00');
+  d.setDate(d.getDate() + 1);
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+function delSelTables(){
+  const out = [];
+  if($('delTblBill').checked) out.push('bill');
+  if($('delTblRefund').checked) out.push('refund');
+  return out;
+}
+function delMoney(x){ return '¥' + (Math.round((Number(x)||0)*100)/100); }
+
+async function doDelPreview(){
+  const tbs = delSelTables();
+  const s = $('delStart').value, e = $('delEnd').value;
+  if(!tbs.length) return msg('请先勾选要删除的表','err');
+  if(!s || !e) return msg('请先选择日期区间（起止两天都要填）','err');
+  if(s > e) return msg('起始日不能晚于结束日','err');
+  $('delPreviewBtn').disabled = true;
+  $('delHint').textContent = '正在统计…';
+  resetDelPreview();
+  try{
+    const endX = delEndNext(e);
+    // 门店名映射（只用来显示，不参与计算）
+    let nameMap = {};
+    try{
+      const rs = await sb('/rest/v1/stores?select=id,std_name,store_type&limit=500');
+      if(rs.ok) (await rs.json()).forEach(x => { nameMap[x.id] = x; });
+    }catch(err){}
+    const parts = [];
+    for(const k of tbs){
+      const cfg = DEL_TABLES[k];
+      let rows = [], off = 0;
+      while(true){
+        const r = await sb('/rest/v1/' + cfg.key + '?select=store_id,amount&'
+          + cfg.dateCol + '=gte.' + s + '&' + cfg.dateCol + '=lt.' + endX
+          + '&order=' + cfg.dateCol + '.asc', { headers:{ 'Range': off + '-' + (off+999) } });
+        if(!r.ok) throw new Error(cfg.label + '读取失败 HTTP ' + r.status);
+        const b2 = await r.json();
+        rows = rows.concat(b2);
+        if(b2.length < 1000) break;
+        off += 1000;
+        if(off > 200000) break;
+      }
+      let amt = 0; const byStore = {};
+      rows.forEach(x => {
+        const a = Number(x.amount) || 0;
+        amt += a;
+        const sid = x.store_id == null ? 'null' : String(x.store_id);
+        if(!byStore[sid]) byStore[sid] = { amt:0, n:0 };
+        byStore[sid].amt += a; byStore[sid].n++;
+      });
+      parts.push({ k, cfg, cnt: rows.length, amt, byStore });
+    }
+    DEL_PREVIEW = { s, e, endX, parts, nameMap };
+    renderDelPreview();
+  }catch(err){
+    msg('预览失败：' + esc(err.message), 'err');
+    $('delHint').textContent = '';
+  }
+  $('delPreviewBtn').disabled = false;
+}
+
+function renderDelPreview(){
+  const P = DEL_PREVIEW;
+  if(!P) return;
+  const total = P.parts.reduce((s,x) => s + x.cnt, 0);
+  if(!total){
+    $('delPreview').style.display = '';
+    $('delPreview').innerHTML = '<div class="msg ok" style="margin:0">这个区间里没有数据，不用删。</div>';
+    $('delConfirmBox').style.display = 'none';
+    $('delHint').textContent = '';
+    return;
+  }
+  let h = '<div class="card-title" style="margin:0 0 10px">将要删除的数据（' + esc(P.s) + ' 至 ' + esc(P.e) + '）</div>';
+  P.parts.forEach(function(x){
+    const nm = P.nameMap;
+    const sids = Object.keys(x.byStore).sort((a,b2) => x.byStore[b2].amt - x.byStore[a].amt);
+    h += '<div style="margin-bottom:16px">';
+    h += '<div style="font-size:13px;color:#334155;margin-bottom:8px"><b>' + esc(x.cfg.label) + '</b>：'
+      + x.cnt + ' 行 · ' + sids.length + ' 家门店 · 金额合计 <b style="color:#b91c1c">' + delMoney(x.amt) + '</b></div>';
+    h += '<div class="tbl-wrap"><table class="del-tbl"><thead><tr><th>门店</th><th>性质</th><th style="text-align:right">行数</th><th style="text-align:right">金额</th></tr></thead><tbody>';
+    sids.slice(0, 30).forEach(function(sid){
+      const st = nm[sid] || null;
+      const nmTxt = st ? st.std_name : ('未挂接（store_id=' + sid + '）');
+      const ty = st ? (st.store_type || '') : '';
+      const warn = (ty && ty !== '连锁');
+      h += '<tr>';
+      h += '<td>' + esc(nmTxt) + (warn ? ' <span style="color:#b91c1c;font-size:11px">← 非连锁，就是要删这种</span>' : '') + '</td>';
+      h += '<td>' + esc(ty || '—') + '</td>';
+      h += '<td class="num">' + x.byStore[sid].n + '</td>';
+      h += '<td class="num">' + delMoney(x.byStore[sid].amt) + '</td>';
+      h += '</tr>';
+    });
+    if(sids.length > 30) h += '<tr><td colspan="4" style="color:#8a8f9e">…共 ' + sids.length + ' 家，只显示金额前 30 家</td></tr>';
+    h += '</tbody></table></div></div>';
+  });
+  $('delPreview').style.display = '';
+  $('delPreview').innerHTML = h;
+  $('delConfirmBox').style.display = '';
+  $('delConfirmInput').value = '';
+  $('delHint').textContent = '';
+}
+
+async function doDelExec(){
+  const P = DEL_PREVIEW;
+  if(!P) return msg('请先点「预览要删的数据」','err');
+  if($('delConfirmInput').value.trim() !== '删除') return msg('请先输入「删除」两个字','err');
+  const total = P.parts.reduce((s,x) => s + x.cnt, 0);
+  $('delExecBtn').disabled = true;
+  $('delExecBtn').textContent = '删除中…';
+  $('delHint').textContent = '正在删除…';
+  const done = [];
+  try{
+    for(const x of P.parts){
+      if(!x.cnt) continue;
+      const r = await sb('/rest/v1/' + x.cfg.key + '?'
+        + x.cfg.dateCol + '=gte.' + P.s + '&' + x.cfg.dateCol + '=lt.' + P.endX,
+        { method:'DELETE', headers:{ 'Prefer':'return=minimal' } });
+      if(!r.ok) throw new Error(x.cfg.label + '删除失败 HTTP ' + r.status + '：' + (await r.text()).slice(0,180));
+      done.push({ label: x.cfg.label, cnt: x.cnt, amt: x.amt });
+    }
+    // 复验：删完再点一次数
+    const verify = [];
+    for(const x of P.parts){
+      const r = await sb('/rest/v1/' + x.cfg.key + '?select=store_id&'
+        + x.cfg.dateCol + '=gte.' + P.s + '&' + x.cfg.dateCol + '=lt.' + P.endX + '&limit=1');
+      let left = '未知';
+      if(r.ok){ const b3 = await r.json(); left = b3.length ? '还有残留' : '0'; }
+      verify.push({ label: x.cfg.label, left });
+    }
+    // 清掉连锁看板的本地缓存，免得删完还显示旧数
+    try{
+      Object.keys(localStorage).filter(function(k){ return k.indexOf('chain_cvo_cache') === 0; })
+        .forEach(function(k){ localStorage.removeItem(k); });
+    }catch(e){}
+    // 写操作日志（表可能没开写权限，失败不影响删除结果）
+    try{
+      await sb('/rest/v1/audit_logs', {
+        method:'POST',
+        headers:{ 'Prefer':'return=minimal' },
+        body: JSON.stringify([{
+          table_name: P.parts.map(function(x){ return x.cfg.key; }).join(','),
+          action: 'DELETE',
+          store_name: '按区间批量删除',
+          form_date: P.s,
+          before_data: { range: P.s + ' ~ ' + P.e, rows: done },
+          actor_email: (typeof userEmail === 'string' ? userEmail : '')
+        }])
+      });
+    }catch(e){}
+    let ok = '✅ 已删除：';
+    ok += done.map(function(x){ return x.label + ' ' + x.cnt + ' 行（' + delMoney(x.amt) + '）'; }).join('；');
+    const leftTxt = verify.filter(function(v){ return v.left !== '0'; });
+    if(leftTxt.length) ok += '<br>⚠️ 但复查发现还有残留：' + leftTxt.map(function(v){ return v.label; }).join('、') + '，请再试一次或联系我';
+    else ok += '<br>复查确认：该区间已清空。现在可以重新导入这一段的账单了。';
+    msg(ok, 'ok');
+    resetDelPreview();
+    $('delHint').textContent = '';
+  }catch(err){
+    msg('删除失败：' + esc(err.message) + (done.length ? '<br>已完成：' + done.map(function(x){ return x.label + ' ' + x.cnt + ' 行'; }).join('、') : ''), 'err');
+    $('delHint').textContent = '';
+  }
+  $('delExecBtn').disabled = false;
+  $('delExecBtn').textContent = '② 执行删除';
+}
 
 /* ---------------- 视图分流 ---------------- */
 (function init(){
@@ -706,6 +976,10 @@ let CORRECT_MODE = false;  // false=按订单号跳过已存在(安全)；true=�
    方案：①自学习——从已挂接行拉「有赞门店名→store_id」映射（同一有赞源，名字全一致）
         ②兜底——取括号内「-」后的店名，与主数据 std_name/short_name/aliases 比对 */
 let storeNameMap = null, STORE_ALIAS = {}, YZ_BILL_LOOKUP = {};
+/* 🔴 2026-11-27：非连锁门店（直营/陪跑）的有赞行一律不写进连锁核销表。
+   有赞里存在佛山两家直营店的账单，挂到直营门店 id 上后会让「连锁」凭空多出直营店。
+   只拦 store_type 明确为「直营」「陪跑」的；空值和「连锁」都放行，避免误伤。 */
+let NON_CHAIN_IDS = new Set(), NON_CHAIN_NAMES = {};
 async function buildStoreMap(){
   if(storeNameMap) return storeNameMap;
   const map = {};
@@ -726,11 +1000,11 @@ async function buildStoreMap(){
 }
 async function loadStoreAlias(){
   /* 每次导入都现拉（仅 1 条请求、约 125 行）：在门店管理改完 yz_bill_name 后重导立刻生效，不吃旧缓存 */
-  STORE_ALIAS = {}; YZ_BILL_LOOKUP = {};
+  STORE_ALIAS = {}; YZ_BILL_LOOKUP = {}; NON_CHAIN_IDS = new Set(); NON_CHAIN_NAMES = {};
   try{
-    const resp = await sb('/rest/v1/stores?select=id,std_name,short_name,aliases,yz_bill_name');
+    const resp = await sb('/rest/v1/stores?select=id,std_name,short_name,aliases,yz_bill_name,store_type');
     if(resp.ok) (await resp.json()).forEach(s => {
-      // 优先建「有赞账单门店名 → 门店」精确映射（单一真相源，一对一，覆盖全性质）
+      if(s.store_type && s.store_type !== '连锁'){ NON_CHAIN_IDS.add(Number(s.id)); NON_CHAIN_NAMES[Number(s.id)] = s.std_name; }      // 优先建「有赞账单门店名 → 门店」精确映射（单一真相源，一对一，覆盖全性质）
       if(s.yz_bill_name){ const n = String(s.yz_bill_name).trim(); if(n && !YZ_BILL_LOOKUP[n]) YZ_BILL_LOOKUP[n] = s.id; }
       [s.std_name, s.short_name].concat(String(s.aliases||'').split(/[,，、;；|]/)).forEach(n => {
         n = String(n||'').trim(); if(n && !STORE_ALIAS[n]) STORE_ALIAS[n] = s.id;
@@ -756,11 +1030,25 @@ let importing = false;
 async function postBatch(batch, biz){
   /* 平台分拣与文件名解耦（9-28 定案）：只要选了「全渠道自动分拣」，
      就按每行支付方式映射平台/业务；不在映射表内 = 非业绩行，跳过不导 */
-  let rows = batch, skipped = 0;
+  let rows = batch, skipped = 0, skipStore = {};
   if(biz.key === 'yz_all'){
     rows = batch.filter(r => YZ_PAY_MAP[String(r.pay_type||'').trim()]);
     skipped = batch.length - rows.length;
   }
+  /* 🔴 非连锁门店（直营/陪跑）的有赞行，直接不写进连锁核销表 */
+  if(NON_CHAIN_IDS.size){
+    const before = rows.length;
+    rows = rows.filter(function(r){
+      if(r._sid && NON_CHAIN_IDS.has(Number(r._sid))){
+        const nm = NON_CHAIN_NAMES[Number(r._sid)] || ('#' + r._sid);
+        skipStore[nm] = (skipStore[nm] || 0) + 1;
+        return false;
+      }
+      return true;
+    });
+    skipped += before - rows.length;
+  }
+  if(!rows.length) return { ok:true, inserted:0, skipped:skipped, nonChain:skipStore };
   const payload = rows.map(r => {
     const m = (biz.key==='yz_all' || biz.key==='xz_sum')
       ? (r._pf ? [r._pf, r._biz] : YZ_PAY_MAP[String(r.pay_type||'').trim()]) : null;
@@ -786,7 +1074,7 @@ async function postBatch(batch, biz){
       });
       if(resp.ok){
         const arr = await resp.json().catch(()=>[]);
-        return { ok:true, inserted:Array.isArray(arr)?arr.length:0, skipped:skipped };
+        return { ok:true, inserted:Array.isArray(arr)?arr.length:0, skipped:skipped, nonChain:skipStore };
       }
       const d = await resp.json().catch(()=>({}));
       lastErr = d.message || d.error_description || ('HTTP '+resp.status);
@@ -914,6 +1202,7 @@ $('importBtn').addEventListener('click', async () => {
   }));
   const unmatchedHtml = unmatchedRows ? ('<br><span style="color:#b45309">注意：'+unmatchedRows+' 单未能自动识别门店（不进门店统计），请去「门店管理」核对/补全以下「有赞账单名」后重新导入：</span><ul style="margin:6px 0 0 18px;font-size:13px;color:#92400e">'+unmatched.slice(0,20).map(u=>'<li>门店名「'+esc(u.store_name||'（空）')+'」'+(u.order_no?' · 订单号 '+esc(u.order_no):'')+(u.amount?' · 金额 ¥'+Number(u.amount||0).toFixed(2):'')+(u.form_date?' · 日期 '+esc(u.form_date):'')+(u.pay_type?' · 支付方式 '+esc(u.pay_type):'')+'</li>').join('')+(unmatched.length>20?'<li>… 等 '+unmatched.length+' 条</li>':'')+'</ul>') : '';
   let doneRows = 0, inserted = 0, skippedPay = 0; const fails = [];
+  const skippedNonChain = {};   /* 非连锁门店被拦下的行数，按店明统计 */
   try{
     for(let ji=0; ji<billJobs.length; ji++){
       const j = jobs[ji], b = biz(j.bizKey), rows = j.parsed.rows;
@@ -922,7 +1211,10 @@ $('importBtn').addEventListener('click', async () => {
       for(let i=0; i<rows.length; i+=B){
         const r = await postBatch(rows.slice(i, i+B), b);
         doneRows += Math.min(B, rows.length - i);
-        if(r.ok){ jInserted += r.inserted; skippedPay += r.skipped || 0; }
+        if(r.ok){
+          jInserted += r.inserted; skippedPay += r.skipped || 0;
+          if(r.nonChain) Object.keys(r.nonChain).forEach(function(k){ skippedNonChain[k] = (skippedNonChain[k]||0) + r.nonChain[k]; });
+        }
         else{ fails.push(j.name+'：'+r.error); break; }
         $('progInner').style.width = Math.round(doneRows/totalRows*100)+'%';
         $('importHint').innerHTML = '导入中 '+doneRows+'/'+totalRows+' …';
@@ -930,17 +1222,24 @@ $('importBtn').addEventListener('click', async () => {
       inserted += jInserted;
     }
     $('progInner').style.width = '100%';
+    const ncKeys = Object.keys(skippedNonChain);
+    const ncHtml = ncKeys.length
+      ? '<br><b style="color:#b45309">已跳过 ' + ncKeys.reduce(function(s,k){ return s + skippedNonChain[k]; }, 0)
+        + ' 行非连锁门店的有赞数据</b>（'
+        + esc(ncKeys.map(function(k){ return k + ' ' + skippedNonChain[k] + ' 行'; }).join('、'))
+        + '）—— 直营/陪跑店不走连锁账单，这是按门店性质自动拦下的。'
+      : '';
     let html = '';
     if(!fails.length){
       if(CORRECT_MODE){
         html = '<b style="color:#15803d">全部完成（纠正重导）</b>：解析 '+totalRows+' 单 · 写入/覆盖更新 <b>'+inserted+'</b> 单'
              + (skippedPay ? ' · 排除非业绩 '+skippedPay+' 单' : '') + '。'
-             + unmatchedHtml
+             + unmatchedHtml + ncHtml
              + '<br>已按文件内容覆盖更新已有订单。可在「书荀连锁」看板查看最新数据。';
       } else {
         html = '<b style="color:#15803d">全部完成</b>：解析 '+totalRows+' 单 · 新写入 <b>'+inserted+'</b> 单 · 已存在自动跳过 '+(totalRows-inserted)+' 单'
              + (skippedPay ? ' · 排除非业绩 '+skippedPay+' 单' : '') + '。'
-             + unmatchedHtml
+             + unmatchedHtml + ncHtml
              + '<br>可在「书荀连锁」看板查看最新数据。';
       }
       fileJobs = []; renderFiles();
