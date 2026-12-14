@@ -109,12 +109,40 @@ select{width:100%;border:1px solid var(--sx-separator-2);border-radius:6px;paddi
 .q{display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:4px;font-weight:600;
   color:#fff;margin-right:4px}
 .leaflet-container{background:#e8eef6}
-.leaflet-popup-content{margin:9px 11px}
+.leaflet-popup-content{margin:9px 11px;max-height:min(72vh,620px);overflow-y:auto;
+  overscroll-behavior:contain}
 /* 弹窗必须完全不透明并压住 canvas 品牌标签，否则字会穿过来 */
 .leaflet-popup-pane{z-index:800!important}
 .leaflet-popup-content-wrapper{background:var(--sx-surface,#fff)!important;opacity:1!important;
   box-shadow:0 6px 24px rgba(15,23,42,.18)!important;backdrop-filter:none!important}
 .leaflet-popup-tip{background:var(--sx-surface,#fff)!important}
+
+/* ---------- 全局搜索 ---------- */
+#sbox{position:absolute;left:50%;top:56px;transform:translateX(-50%);
+  width:min(580px,calc(100vw - 20px));background:var(--sx-surface);
+  border:1px solid var(--sx-separator-2);border-radius:13px;
+  box-shadow:0 14px 38px rgba(15,23,42,.2);z-index:1300;display:none;overflow:hidden}
+#sbox.on{display:block}
+#sbox .srow{display:flex;align-items:center;gap:8px;padding:10px 12px;
+  border-bottom:1px solid var(--sx-separator)}
+#sbox .sic{flex:none;font-size:13px;opacity:.55}
+#sbox input{flex:1;min-width:0;border:0;outline:0;background:transparent;
+  font:inherit;font-size:13.5px;color:var(--sx-text)}
+#sbox .sx{flex:none;border:0;background:transparent;color:var(--sx-text-3);
+  font-size:13px;cursor:pointer;padding:0 2px;line-height:1}
+#sbox .sx:hover{color:var(--sx-text)}
+#sRes{max-height:min(66vh,520px);overflow-y:auto;overscroll-behavior:contain}
+#sRes .gg{padding:8px 12px 3px;font-size:10.5px;color:var(--sx-text-3);
+  font-weight:600;letter-spacing:.2px;display:flex;justify-content:space-between}
+#sRes .it{display:flex;align-items:center;gap:7px;padding:7.5px 12px;cursor:pointer;font-size:12.5px}
+#sRes .it .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+#sRes .it .why{flex:none;font-size:10px;padding:0 5px;border-radius:4px;
+  background:rgba(0,122,255,.1);color:#007AFF;font-weight:600}
+#sRes .it .mt{flex:none;margin-left:auto;color:var(--sx-text-3);font-size:11px;white-space:nowrap}
+#sRes .it.sel,#sRes .it:hover{background:var(--sx-fill)}
+#sRes .em{padding:20px 14px;text-align:center;color:var(--sx-text-3);font-size:12px;line-height:1.7}
+#sRes mark{background:rgba(255,193,7,.42);color:inherit;border-radius:2px;padding:0 1px}
+#sRes .kv{flex:none;font-size:10.5px;color:var(--sx-text-3)}
 .cl{background:transparent;border:0;opacity:1!important;transition:none!important}
 .cl div{display:flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;
   font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;box-shadow:0 1px 5px rgba(0,0,0,.25)}
@@ -167,9 +195,20 @@ select{width:100%;border:1px solid var(--sx-separator-2);border-radius:6px;paddi
     <div class="kpi" data-k="city"><b style="color:var(--sx-green)">40</b><span>城市</span></div>
   </div>
   <div class="nfix">
+    <button class="tbtn" data-k="search" title="搜索门店 / 城市 / 运营人 / 品牌">🔍</button>
     <button class="tbtn" data-k="fbtn" title="筛选">⚙</button>
     <button class="tbtn" data-k="toggle" title="榜单">☰</button>
   </div>
+</div>
+
+<div id="sbox">
+  <div class="srow">
+    <span class="sic">🔍</span>
+    <input id="sInput" type="text" autocomplete="off"
+      placeholder="搜门店 / 简称 / 城市 / 区 / 运营人 / 地址 / 对手品牌">
+    <button class="sx" id="sClose" title="关闭">✕</button>
+  </div>
+  <div id="sRes"></div>
 </div>
 
 <div id="filter">
@@ -656,7 +695,7 @@ function render(){
     el.onclick=function(){
       var la=parseFloat(el.dataset.lat),ln=parseFloat(el.dataset.lng);
       if(isNaN(la))return;
-      map.flyTo([la,ln],15,{duration:.6});
+      flyToStore({lat:la,lng:ln},15,.6);
       var m=MK[el.dataset.n];
       if(m)setTimeout(function(){m.openPopup()},700);
       if(window.innerWidth<=820)panel.classList.remove('open-m');
@@ -704,6 +743,7 @@ document.querySelectorAll('.kpi,.tbtn').forEach(function(el){
       el.classList.toggle('on');
       return;
     }
+    if(k==='search'){sOpen();return}
     if(k==='store'){
       openModal('全部门店（'+vis.length+' 家）',
         listHTML(vis.slice().sort(function(a,b){return scoreOf(b)-scoreOf(a)}).map(function(s){
@@ -813,6 +853,211 @@ selCity.onchange=function(){
   if(state.city){var c=CITIES.find(function(x){return x.c===state.city});if(c)map.flyTo([c.lat,c.lng],12,{duration:.6})}
 };
 selBrand.onchange=function(){state.brand=selBrand.value;drawPOI();render()};
+
+/* ---------- 全局搜索：门店 / 城市 / 区 / 运营人 / 品牌 一起出 ---------- */
+var sbox=document.getElementById('sbox'),sInput=document.getElementById('sInput'),
+    sRes=document.getElementById('sRes'),sClose=document.getElementById('sClose');
+var sIdx=-1,sRows=[];
+
+function escH(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+
+function hlStr(txt,q){
+  var t=String(txt==null?'':txt);
+  if(!q)return escH(t);
+  var i=t.toLowerCase().indexOf(q);
+  if(i<0)return escH(t);
+  return escH(t.slice(0,i))+'<mark>'+escH(t.slice(i,i+q.length))+'</mark>'+escH(t.slice(i+q.length));
+}
+
+function sOpen(){
+  sbox.classList.add('on');
+  setTimeout(function(){try{sInput.focus();sInput.select()}catch(e){}},30);
+  if(!sInput.value)renderSearch();
+}
+function sHide(){sbox.classList.remove('on');sIdx=-1}
+
+function searchAll(q){
+  q=(q||'').trim().toLowerCase();
+  var out={st:[],ct:[],op:[],br:[]};
+  if(!q)return out;
+  for(var i=0;i<STORES.length;i++){
+    var s=STORES[i],why=[],nameHit=false;
+    var fields=[[s.n,'店名'],[s.sn,'简称'],[s.al,'别名'],[s.pn,'有赞名'],[s.mn,'美团名'],
+                [s.dn,'抖音名'],[s.a,'地址'],[s.c,'城市'],[s.d,'区'],[s.op,'运营人'],[s.yz,'编号']];
+    for(var j=0;j<fields.length;j++){
+      var v=fields[j][0];
+      if(!v)continue;
+      if(String(v).toLowerCase().indexOf(q)<0)continue;
+      var lb=fields[j][1];
+      if(why.indexOf(lb)<0)why.push(lb);
+      if(j===0)nameHit=true;
+    }
+    if(why.length)out.st.push({s:s,why:why,nm:nameHit?0:1});
+  }
+  out.st.sort(function(a,b){return a.nm-b.nm||scoreOf(b.s)-scoreOf(a.s)});
+  out.ct=CITIES.filter(function(c){return String(c.c).toLowerCase().indexOf(q)>=0});
+  out.op=ops.filter(function(o){return String(o).toLowerCase().indexOf(q)>=0});
+  out.br=BRANDS.filter(function(b){return String(b.b).toLowerCase().indexOf(q)>=0});
+  return out;
+}
+
+function renderSearch(){
+  var q=(sInput.value||'').trim(),ql=q.toLowerCase();
+  sIdx=-1;sRows=[];
+  if(!q){
+    sRes.innerHTML='<div class="em">多个维度一起搜：门店名 / 简称 / 别名 / 有赞名 / 美团名 / 抖音名<br>'+
+      '城市 / 区 / 地址 / 运营人 / 对手品牌<br><span style="opacity:.7">↑↓ 选择 · Enter 跳转 · Esc 关闭</span></div>';
+    return;
+  }
+  var r=searchAll(q),h='';
+  if(r.st.length){
+    h+='<div class="gg"><span>门店</span><span>'+r.st.length+' 家</span></div>';
+    r.st.slice(0,8).forEach(function(o){
+      var ix=sRows.length;sRows.push({t:'s',v:o.s});
+      h+='<div class="it" data-ix="'+ix+'"><span class="nm">'+hlStr(o.s.n,ql)+'</span>'+
+         o.why.slice(0,2).map(function(w){return '<span class="why">'+w+'</span>'}).join('')+
+         '<span class="mt">'+escH(o.s.c)+' · '+scoreOf(o.s)+'分</span></div>';
+    });
+    if(r.st.length>8)h+='<div class="gg"><span></span><span>共 '+r.st.length+' 家，仅列前 8</span></div>';
+  }
+  if(r.ct.length){
+    h+='<div class="gg"><span>城市</span></div>';
+    r.ct.slice(0,4).forEach(function(c){
+      var ix=sRows.length;sRows.push({t:'c',v:c});
+      h+='<div class="it" data-ix="'+ix+'"><span class="nm">'+hlStr(c.c,ql)+'</span>'+
+         '<span class="kv">'+c.n+' 家店 · 均压 '+c.avg+'</span>'+
+         '<span class="mt">筛选到该城市 ›</span></div>';
+    });
+  }
+  if(r.op.length){
+    h+='<div class="gg"><span>运营人</span></div>';
+    r.op.slice(0,4).forEach(function(o){
+      var cnt=0;STORES.forEach(function(s){if(s.op===o)cnt++});
+      var ix=sRows.length;sRows.push({t:'o',v:o});
+      h+='<div class="it" data-ix="'+ix+'"><span class="nm">'+hlStr(o,ql)+'</span>'+
+         '<span class="kv">'+cnt+' 家店</span><span class="mt">筛选到该运营人 ›</span></div>';
+    });
+  }
+  if(r.br.length){
+    h+='<div class="gg"><span>对手品牌</span></div>';
+    r.br.slice(0,6).forEach(function(b){
+      var ix=sRows.length;sRows.push({t:'b',v:b});
+      h+='<div class="it" data-ix="'+ix+'"><span class="nm">'+hlStr(b.b,ql)+'</span>'+
+         '<span class="kv">'+b.poi+' POI · '+b.hit+' 家贴脸</span>'+
+         '<span class="mt">高亮该品牌 ›</span></div>';
+    });
+  }
+  if(!h)h='<div class="em">没有匹配「'+escH(q)+'」的门店或维度</div>';
+  sRes.innerHTML=h;
+  Array.prototype.forEach.call(sRes.querySelectorAll('.it'),function(el){
+    el.onmouseenter=function(){sIdx=+el.dataset.ix;paintSel()};
+    el.onclick=function(){sGo(+el.dataset.ix)};
+  });
+}
+
+function paintSel(){
+  var its=sRes.querySelectorAll('.it');
+  Array.prototype.forEach.call(its,function(el){
+    el.classList.toggle('sel',+el.dataset.ix===sIdx);
+  });
+  if(sIdx>=0&&its[sIdx])its[sIdx].scrollIntoView({block:'nearest'});
+}
+
+function resetStoreFilters(){
+  ['直营','连锁','陪跑'].forEach(function(k){state.types[k]=1});
+  ['极高','高','中','低'].forEach(function(k){state.lvs[k]=1});
+  ['护城河','待抢救','自身问题','舒适区'].forEach(function(k){state.quads[k]=1});
+  state.city='';state.op='';selCity.value='';selOp.value='';
+  Array.prototype.forEach.call(document.querySelectorAll('[data-type]'),function(b){b.classList.add('on')});
+  Array.prototype.forEach.call(document.querySelectorAll('[data-lv]'),function(b){b.classList.add('on')});
+  Array.prototype.forEach.call(document.querySelectorAll('[data-quad]'),function(b){b.classList.add('on')});
+}
+/* 只放开会把这家门隐藏的筛选，其余保持不动 */
+function unhideFor(s){
+  state.types[s.t]=1;
+  state.lvs[s.lv5]=1;
+  if(s.quad)state.quads[s.quad]=1;
+  if(state.city&&state.city!==s.c){state.city='';selCity.value=''}
+  if(state.op&&state.op!==s.op){state.op='';selOp.value=''}
+  Array.prototype.forEach.call(document.querySelectorAll('[data-type]'),function(b){
+    b.classList.toggle('on',!!state.types[b.dataset.type])});
+  Array.prototype.forEach.call(document.querySelectorAll('[data-lv]'),function(b){
+    b.classList.toggle('on',!!state.lvs[b.dataset.lv])});
+  Array.prototype.forEach.call(document.querySelectorAll('[data-quad]'),function(b){
+    b.classList.toggle('on',!!state.quads[b.dataset.quad])});
+}
+
+/* 让门店落在屏幕偏下位置，给上方弹窗留出空间 */
+function flyToStore(s,z,dur){
+  z=z||16;
+  var mpp=156543.03392*Math.cos(s.lat*Math.PI/180)/Math.pow(2,z);
+  var offpx=Math.min(300,map.getSize().y*0.38);
+  var dLat=offpx*mpp/111320;
+  map.flyTo([s.lat+dLat,s.lng],z,{duration:dur||.7});
+}
+/* 弹窗超出可视区（尤其顶部被导航栏挡住）时自动平移到可见 */
+function ensurePopVisible(){
+  var el=document.querySelector('.leaflet-popup');
+  if(!el)return;
+  var r=el.getBoundingClientRect();
+  var nav=document.getElementById('nav');
+  var topLimit=(nav?nav.offsetHeight:0)+6;
+  var dy=0;
+  if(r.top<topLimit)dy=topLimit-r.top;
+  else if(r.bottom>window.innerHeight-6)dy=(window.innerHeight-6)-r.bottom;
+  if(Math.abs(dy)>2)map.panBy([0,dy],{animate:true,duration:.25});
+}
+map.on('popupopen',function(){setTimeout(ensurePopVisible,140)});
+
+function sGo(ix){
+  var r=sRows[ix];if(!r)return;
+  if(r.t==='s'){
+    var s=r.v;
+    sHide();
+    /* 搜索是全局的：只放开会把它藏起来的筛选，其余保持 */
+    unhideFor(s);
+    drawStores();render();drawPOI();
+    flyToStore(s,16,.7);
+    setTimeout(function(){
+      var m=MK[s.n];
+      if(m)m.openPopup();
+      else document.getElementById('hint').textContent='该门店未在地图定位：'+s.n;
+    },950);
+  }else if(r.t==='c'){
+    sHide();state.city=r.v.c;selCity.value=r.v.c;drawStores();render();
+    map.flyTo([r.v.lat,r.v.lng],12,{duration:.6});
+  }else if(r.t==='o'){
+    sHide();state.op=r.v;selOp.value=r.v;drawStores();render();
+  }else if(r.t==='b'){
+    sHide();state.brand=r.v.b;selBrand.value=r.v.b;drawPOI();render();
+  }
+}
+
+sInput.addEventListener('input',function(){renderSearch()});
+sInput.addEventListener('keydown',function(ev){
+  if(ev.key==='Escape'){sHide();return}
+  if(ev.key==='ArrowDown'||ev.key==='ArrowUp'){
+    ev.preventDefault();
+    if(!sRows.length)return;
+    sIdx=ev.key==='ArrowDown'?Math.min(sIdx+1,sRows.length-1):Math.max(sIdx-1,0);
+    paintSel();return;
+  }
+  if(ev.key==='Enter'){ev.preventDefault();sGo(sIdx>=0?sIdx:0)}
+});
+sClose.onclick=function(){sHide()};
+document.addEventListener('click',function(ev){
+  if(!sbox.classList.contains('on'))return;
+  if(sbox.contains(ev.target))return;
+  var b=ev.target.closest?ev.target.closest('[data-k="search"]'):null;
+  if(b)return;
+  sHide();
+});
+document.addEventListener('keydown',function(ev){
+  var tag=(ev.target&&ev.target.tagName)||'';
+  if((ev.metaKey||ev.ctrlKey)&&String(ev.key).toLowerCase()==='k'){ev.preventDefault();sOpen()}
+  else if(ev.key==='/'&&!/input|select|textarea/i.test(tag)){ev.preventDefault();sOpen()}
+});
 
 /* ---------- 四象限散点 ---------- */
 var qchart=null;
