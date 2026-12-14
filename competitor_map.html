@@ -381,6 +381,11 @@ function visibleStores(){
   });
 }
 
+function medOf(a){
+  if(!a||!a.length)return 0;
+  var t=a.slice().sort(function(x,y){return x-y}),m=t.length>>1;
+  return Math.round(t.length%2?t[m]:(t[m-1]+t[m])/2);
+}
 function band(c){
   var v=parseFloat(c);
   if(!(v>0))return '';
@@ -402,9 +407,9 @@ function nearBrands(s,radius){
     var b=p[6]||p[2];
     if(!b)continue;
     var o=m[b];
-    if(!o)o=m[b]={b:b,n:0,s:0,c:0,cn:0,r:0,rn:0,mn:1e9,mx:0};
+    if(!o)o=m[b]={b:b,n:0,s:0,v:[],r:0,rn:0,mn:1e9,mx:0};
     o.n++; if(p[7]===1)o.s++;
-    var cc=parseFloat(p[4]); if(cc>0){o.c+=cc;o.cn++;if(cc<o.mn)o.mn=cc;if(cc>o.mx)o.mx=cc}
+    var cc=parseFloat(p[4]); if(cc>0){o.v.push(cc);if(cc<o.mn)o.mn=cc;if(cc>o.mx)o.mx=cc}
     var rt=parseFloat(p[3]); if(rt>0){o.r+=rt;o.rn++}
   }
   var a=[];for(var k in m)a.push(m[k]);
@@ -440,7 +445,7 @@ function popupStore(s){
   if(nb.length){
     h+='<hr><div class="r" style="margin-bottom:3px">1km 内主要品牌</div>';
     nb.forEach(function(o){
-      var avg=o.cn?Math.round(o.c/o.cn):0;
+      var avg=medOf(o.v);
       var rg=o.rn?(o.r/o.rn).toFixed(1):'—';
       var price=avg?('¥'+avg):'无价';
       h+='<div class="l"><span>'+(CHAIN.indexOf(o.b)>=0?'<b style="color:#F04438">链</b> ':'')+o.b+
@@ -717,9 +722,9 @@ function drawPOI(){
       var bb=p[6]||p[2];
       if(bb){
         var bo=c.br[bb];
-        if(!bo)bo=c.br[bb]={b:bb,n:0,s:0,c:0,cn:0,r:0,rn:0};
+        if(!bo)bo=c.br[bb]={b:bb,n:0,s:0,v:[],r:0,rn:0};
         bo.n++; if(p[7]===1)bo.s++;
-        var cq=parseFloat(p[4]); if(cq>0){bo.c+=cq;bo.cn++}
+        var cq=parseFloat(p[4]); if(cq>0)bo.v.push(cq)
         var rq=parseFloat(p[3]); if(rq>0){bo.r+=rq;bo.rn++}
       }
     }
@@ -828,7 +833,7 @@ function clusterPopup(c){
   if(a.length){
     h+='<hr><div class="r" style="margin-bottom:3px">品牌构成</div>';
     a.slice(0,9).forEach(function(o){
-      var avg=o.cn?Math.round(o.c/o.cn):0;
+      var avg=medOf(o.v);
       var rg=o.rn?(o.r/o.rn).toFixed(1):'—';
       h+='<div class="l"><span>'+(CHAIN.indexOf(o.b)>=0?'<b style="color:#F04438">链</b> ':'')+o.b+'</span>'+
          '<b>'+o.n+'家 '+(avg?bandTag(avg):'')+' ★'+rg+'</b></div>';
@@ -884,11 +889,11 @@ function brandCost(){
     var v=parseFloat(p[4]);
     if(!(v>0))continue;
     var o=m[b];
-    if(!o)o=m[b]={s:0,n:0,mn:1e9,mx:0};
-    o.s+=v;o.n++;if(v<o.mn)o.mn=v;if(v>o.mx)o.mx=v;
+    if(!o)o=m[b]={v:[],n:0,mn:1e9,mx:0};
+    o.v.push(v);o.n++;if(v<o.mn)o.mn=v;if(v>o.mx)o.mx=v;
   }
   BCOST={};
-  for(var k in m)BCOST[k]={avg:Math.round(m[k].s/m[k].n),mn:Math.round(m[k].mn),mx:Math.round(m[k].mx),n:m[k].n};
+  for(var k in m)BCOST[k]={avg:medOf(m[k].v),mn:Math.round(m[k].mn),mx:Math.round(m[k].mx),n:m[k].n};
   return BCOST;
 }
 
