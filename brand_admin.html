@@ -297,9 +297,6 @@ function detailBrand() { return brands.filter(function (b) { return b.name === s
 function renderDetail() {
   var b = detailBrand();
   if (!b) return;
-  var total = (b.bands || []).reduce(function (a, x) { return a + x; }, 0) || 1;
-  var maxBand = Math.max.apply(null, b.bands.concat([1]));
-  var bandLbl = ["<50", "50-99", "100-149", "150-249", "250+"];
   var maxCity = Math.max.apply(null, (b.cities || [[0, 1]]).map(function (c) { return c[1]; }).concat([1]));
   var h = '<div class="det">';
   h += '<button class="btn gh moback" onclick="backList()" style="display:none;margin-bottom:12px">← 返回清单</button>';
@@ -316,14 +313,7 @@ function renderDetail() {
   h += '<div class="metrics">'
     + '<div class="m"><span>周边 POI</span><b>' + b.poi + '<i>家</i></b></div>'
     + '<div class="m"><span>覆盖我们</span><b>' + b.stores + '<i>店</i></b></div>'
-    + '<div class="m"><span>平均评分</span><b>' + (b.rate || "-") + '</b></div>'
-    + '<div class="m"><span>主流价位</span><b>' + (b.cost ? "¥" + b.cost : "-") + '</b></div></div>';
-
-  h += '<div class="sec"><h4>价格带分布 · 共 ' + total + ' 家（无价 ' + (b.noprice || 0) + '）</h4><div class="bands">';
-  b.bands.forEach(function (v, i) {
-    h += '<div class="bo"><em>' + v + '</em><u style="height:' + Math.round(v / maxBand * 58) + 'px;opacity:' + (0.45 + 0.55 * v / maxBand) + '"></u></div>';
-  });
-  h += '</div><div class="bl">' + bandLbl.map(function (x) { return "<span>" + x + "</span>"; }).join("") + "</div></div>";
+    + '<div class="m"><span>平均评分</span><b>' + (b.rate || "-") + '</b></div></div>';
 
   h += '<div class="sec"><h4>归一别名（同族的其他写法，自动合并到本品牌）</h4><div class="alias" id="aliasBox">';
   (b.aliases || []).forEach(function (a) {
@@ -342,7 +332,7 @@ function renderDetail() {
 
   h += '<div class="sec"><h4>贴身门店（1km 内最近的几家）</h4><div class="near">';
   (b.near || []).forEach(function (r) {
-    h += '<div class="ni" style="cursor:pointer" onclick="openMapStore(\'' + esc(r[0]).replace(/'/g, "\\'") + '\')"><b>' + esc(r[0]) + '</b><span>' + r[1] + 'm</span><span>' + (r[2] ? "¥" + r[2] : "-") + '</span><span>' + (r[3] || "-") + '★</span></div>';
+    h += '<div class="ni" style="cursor:pointer" onclick="openMapStore(\'' + esc(r[0]).replace(/'/g, "\\'") + '\')"><b>' + esc(r[0]) + '</b><span>' + r[1] + 'm</span><span>' + (r[3] || "-") + '★</span></div>';
   });
   if (!(b.near || []).length) h += '<div class="ni" style="color:var(--t3)">3km 内没有我们的门店</div>';
   h += '</div></div>';
