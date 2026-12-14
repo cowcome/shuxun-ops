@@ -381,20 +381,6 @@ function visibleStores(){
   });
 }
 
-function medOf(a){
-  if(!a||!a.length)return 0;
-  var t=a.slice().sort(function(x,y){return x-y}),m=t.length>>1;
-  return Math.round(t.length%2?t[m]:(t[m-1]+t[m])/2);
-}
-function band(c){
-  var v=parseFloat(c);
-  if(!(v>0))return '';
-  return v<50?'¥<50':v<100?'¥50-99':v<150?'¥100-149':v<250?'¥150-249':'¥250+';
-}
-function bandTag(c){
-  var b=band(c);
-  return b?'<span class="bd">'+b+'</span>':'<span class="bd" style="background:rgba(148,163,184,.18);color:#64748B">无价</span>';
-}
 /* 门店周边 N 米内的品牌汇总（按店数排序） */
 function nearBrands(s,radius){
   var m={},r=radius/111320,cy=Math.cos(s.lat*Math.PI/180);
@@ -434,7 +420,6 @@ function popupStore(s){
     s.top.slice(0,5).forEach(function(t){
       var mt=[];
       if(t.b&&t.b!==t.nm)mt.push(t.b);
-      mt.push(bandTag(t.cost));
       if(t.r)mt.push('★'+t.r); else mt.push('无评分');
       mt.push(t.d+'m');
       h+='<div class="rv"><div class="nm">'+(t.tier==='strict'?'● ':'○ ')+t.nm+'</div>'+
@@ -445,12 +430,10 @@ function popupStore(s){
   if(nb.length){
     h+='<hr><div class="r" style="margin-bottom:3px">1km 内主要品牌</div>';
     nb.forEach(function(o){
-      var avg=medOf(o.v);
       var rg=o.rn?(o.r/o.rn).toFixed(1):'—';
-      var price=avg?('¥'+avg):'无价';
       h+='<div class="l"><span>'+(CHAIN.indexOf(o.b)>=0?'<b style="color:#F04438">链</b> ':'')+o.b+
          (o.s?' <span style="opacity:.6">同类'+o.s+'</span>':'')+'</span>'+
-         '<b>'+o.n+'家 · '+price+' · ★'+rg+'</b></div>';
+         '<b>'+o.n+'家 · ★'+rg+'</b></div>';
     });
     if(nb.length===6&&nbAll.length>6)
       h+='<div class="r" style="opacity:.65;margin-top:2px">共 '+nbAll.length+' 个品牌，更多见右侧「品牌」页</div>';
@@ -833,10 +816,9 @@ function clusterPopup(c){
   if(a.length){
     h+='<hr><div class="r" style="margin-bottom:3px">品牌构成</div>';
     a.slice(0,9).forEach(function(o){
-      var avg=medOf(o.v);
       var rg=o.rn?(o.r/o.rn).toFixed(1):'—';
       h+='<div class="l"><span>'+(CHAIN.indexOf(o.b)>=0?'<b style="color:#F04438">链</b> ':'')+o.b+'</span>'+
-         '<b>'+o.n+'家 '+(avg?bandTag(avg):'')+' ★'+rg+'</b></div>';
+         '<b>'+o.n+'家 · ★'+rg+'</b></div>';
     });
     if(a.length>9)h+='<div class="r" style="opacity:.65;margin-top:2px">另有 '+(a.length-9)+' 个品牌</div>';
   }
@@ -857,8 +839,6 @@ function poiPopup(p){
   if(p[6])h+='<div class="r">品牌：'+p[6]+(CHAIN.indexOf(p[6])>=0?' · <b style="color:#F04438">连锁</b>':'')+'</div>';
   h+='<hr>';
   if(p[3])h+='<div class="l"><span>评分</span><b>'+p[3]+'</b></div>';
-  if(p[4])h+='<div class="l"><span>人均</span><b>'+bandTag(p[4])+' ¥'+p[4]+'</b></div>';
-  else h+='<div class="l"><span>人均</span><b>'+bandTag(0)+'</b></div>';
   if(p[5])h+='<div class="l"><span>营业至</span><b>'+Math.floor(p[5]%24)+':'+(p[5]%1?'30':'00')+'</b></div>';
   h+='<div class="l"><span>档位</span><b>'+(p[7]===1?'同类':'泛同行')+'</b></div>';
   if(p[8])h+='<div class="r" style="margin-top:4px;opacity:.75">'+p[8]+'</div>';
@@ -878,25 +858,6 @@ function item(o,i){
     '<div class="sub">'+(o.sub||'')+'</div>'+(o.bar!=null?bar(o.bar,o.col||'#007AFF'):'')+'</div>'+
     '<div class="val" style="color:'+(o.col||'inherit')+'">'+(o.val||'')+'</div></div>';
 }
-/* 各品牌客单价统计（懒计算，一次遍历缓存） */
-var BCOST=null;
-function brandCost(){
-  if(BCOST)return BCOST;
-  var m={};
-  for(var i=0;i<POI.length;i++){
-    var p=POI[i],b=p[6];
-    if(!b)continue;
-    var v=parseFloat(p[4]);
-    if(!(v>0))continue;
-    var o=m[b];
-    if(!o)o=m[b]={v:[],n:0,mn:1e9,mx:0};
-    o.v.push(v);o.n++;if(v<o.mn)o.mn=v;if(v>o.mx)o.mx=v;
-  }
-  BCOST={};
-  for(var k in m)BCOST[k]={avg:medOf(m[k].v),mn:Math.round(m[k].mn),mx:Math.round(m[k].mx),n:m[k].n};
-  return BCOST;
-}
-
 function render(){
   var rows=[], head='', t=state.tab, vis=visibleStores();
   if(t==='list'){
@@ -940,12 +901,9 @@ function render(){
         val:c.avg+'分',col:LVCOL[c.avg>=80?'极高':c.avg>=60?'高':c.avg>=40?'中':'低'],bar:c.avg};
     });
   }else if(t==='brand'){
-    var bc=brandCost();
     var TL={core:'核心',semi:'次要',watch:'观察',ignore:'忽略'};
     rows=BRANDS.slice(0,60).map(function(b){
-      var c=bc[b.b];
       var sub=(TL[b.tier]||'—')+(b.type?' · '+b.type:'')+' · POI '+b.poi+' · '+b.stores+'店';
-      if(c){var bd2=band(c.avg);if(bd2)sub+=' · '+bd2;}
       return {nm:b.b,sub:sub,val:b.hit+'家贴脸',
         col:b.tier==='core'?'#DC2626':b.tier==='semi'?'#DC6803':'#8FA1B8',
         bar:Math.min(100,b.hit*4)};
