@@ -11,7 +11,7 @@ html,body{height:100%;margin:0;overflow:hidden}
 body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
   background:var(--sx-bg);color:var(--sx-text)}
 #map{position:absolute;inset:0;z-index:1;background:#e8eef6;overflow:hidden}
-.poiCanvas{position:absolute;left:0;top:0;z-index:585}
+.poiCanvas{position:absolute;left:0;top:0;z-index:550}
 #nav{position:absolute;top:0;left:0;right:0;z-index:1200;display:flex;align-items:center;gap:8px;
   padding:8px 10px;background:color-mix(in srgb,var(--sx-surface) 94%,transparent);
   backdrop-filter:blur(14px);border-bottom:1px solid var(--sx-separator)}
@@ -98,6 +98,11 @@ select{width:100%;border:1px solid var(--sx-separator-2);border-radius:6px;paddi
 .pop .l>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pop .l>b{flex:none;white-space:nowrap}
 .pop .l b{font-variant-numeric:tabular-nums}
+.pop .rv{padding:3px 0;border-bottom:1px dashed var(--sx-separator)}
+.pop .rv:last-child{border-bottom:0;padding-bottom:0}
+.pop .rv .nm{font-size:11.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pop .rv .mt{font-size:10.5px;color:var(--sx-text-2);font-variant-numeric:tabular-nums}
+.pop .bd{display:inline-block;padding:0 4px;border-radius:3px;background:rgba(0,122,255,.1);color:#007AFF;font-size:10px;font-weight:600}
 .vd{display:flex;flex-wrap:wrap;gap:4px;margin:5px 0}
 .vd span{font-size:10.5px;padding:1px 6px;border-radius:4px;background:var(--sx-fill);
   color:var(--sx-text-2)}
@@ -105,6 +110,11 @@ select{width:100%;border:1px solid var(--sx-separator-2);border-radius:6px;paddi
   color:#fff;margin-right:4px}
 .leaflet-container{background:#e8eef6}
 .leaflet-popup-content{margin:9px 11px}
+/* 弹窗必须完全不透明并压住 canvas 品牌标签，否则字会穿过来 */
+.leaflet-popup-pane{z-index:800!important}
+.leaflet-popup-content-wrapper{background:var(--sx-surface,#fff)!important;opacity:1!important;
+  box-shadow:0 6px 24px rgba(15,23,42,.18)!important;backdrop-filter:none!important}
+.leaflet-popup-tip{background:var(--sx-surface,#fff)!important}
 .cl{background:transparent;border:0;opacity:1!important;transition:none!important}
 .cl div{display:flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;
   font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;box-shadow:0 1px 5px rgba(0,0,0,.25)}
@@ -274,6 +284,37 @@ function visibleStores(){
   });
 }
 
+function band(c){
+  var v=parseFloat(c);
+  if(!(v>0))return '';
+  return v<50?'¥<50':v<100?'¥50-99':v<150?'¥100-149':v<250?'¥150-249':'¥250+';
+}
+function bandTag(c){
+  var b=band(c);
+  return b?'<span class="bd">'+b+'</span>':'<span class="bd" style="background:rgba(148,163,184,.18);color:#64748B">无价</span>';
+}
+/* 门店周边 N 米内的品牌汇总（按店数排序） */
+function nearBrands(s,radius){
+  var m={},r=radius/111320,cy=Math.cos(s.lat*Math.PI/180);
+  for(var i=0;i<POI.length;i++){
+    var p=POI[i];
+    if(!poiOK(p))continue;
+    var dy=p[1]-s.lat,dx=(p[0]-s.lng)*cy;
+    if(Math.abs(dy)>r||Math.abs(dx)>r)continue;
+    if(Math.sqrt(dx*dx+dy*dy)*111320>radius)continue;
+    var b=p[6]||p[2];
+    if(!b)continue;
+    var o=m[b];
+    if(!o)o=m[b]={b:b,n:0,s:0,c:0,cn:0,r:0,rn:0,mn:1e9,mx:0};
+    o.n++; if(p[7]===1)o.s++;
+    var cc=parseFloat(p[4]); if(cc>0){o.c+=cc;o.cn++;if(cc<o.mn)o.mn=cc;if(cc>o.mx)o.mx=cc}
+    var rt=parseFloat(p[3]); if(rt>0){o.r+=rt;o.rn++}
+  }
+  var a=[];for(var k in m)a.push(m[k]);
+  a.sort(function(x,y){return y.n-x.n||y.s-x.s});
+  return a;
+}
+
 function popupStore(s){
   var sc=scoreOf(s), col=LVCOL[s.lv5]||'#8FA1B8';
   var h='<div class="pop"><div class="t">'+s.n+'</div>'+
@@ -287,11 +328,30 @@ function popupStore(s){
   if(s.late>0)h+='<div class="l"><span>深夜更晚的同行</span><b style="color:#7C5CFF">'+s.late+' 家</b></div>';
   if(s.perf!=null)h+='<div class="l"><span>近30天核销</span><b>¥'+Math.round(s.perf).toLocaleString()+'</b></div>';
   if(s.top&&s.top.length){
-    h+='<hr><div class="r" style="margin-bottom:2px">最近的对手（● 同类 / ○ 泛同行）</div>';
-    s.top.slice(0,4).forEach(function(t){
-      h+='<div class="l"><span style="max-width:215px">'+
-        (t.tier==='strict'?'● ':'○ ')+t.nm+'</span><b>'+t.d+'m'+(t.r?' · '+t.r:'')+'</b></div>';
+    h+='<hr><div class="r" style="margin-bottom:3px">最近的对手 <span style="opacity:.65">● 同类 / ○ 泛同行</span></div>';
+    s.top.slice(0,5).forEach(function(t){
+      var mt=[];
+      if(t.b&&t.b!==t.nm)mt.push(t.b);
+      mt.push(bandTag(t.cost));
+      if(t.r)mt.push('★'+t.r); else mt.push('无评分');
+      mt.push(t.d+'m');
+      h+='<div class="rv"><div class="nm">'+(t.tier==='strict'?'● ':'○ ')+t.nm+'</div>'+
+         '<div class="mt">'+mt.join(' · ')+'</div></div>';
     });
+  }
+  var nbAll=nearBrands(s,1000), nb=nbAll.slice(0,6);
+  if(nb.length){
+    h+='<hr><div class="r" style="margin-bottom:3px">1km 内主要品牌</div>';
+    nb.forEach(function(o){
+      var avg=o.cn?Math.round(o.c/o.cn):0;
+      var rg=o.rn?(o.r/o.rn).toFixed(1):'—';
+      var price=avg?('¥'+avg):'无价';
+      h+='<div class="l"><span>'+(CHAIN.indexOf(o.b)>=0?'<b style="color:#F04438">链</b> ':'')+o.b+
+         (o.s?' <span style="opacity:.6">同类'+o.s+'</span>':'')+'</span>'+
+         '<b>'+o.n+'家 · '+price+' · ★'+rg+'</b></div>';
+    });
+    if(nb.length===6&&nbAll.length>6)
+      h+='<div class="r" style="opacity:.65;margin-top:2px">共 '+nbAll.length+' 个品牌，更多见右侧「品牌」页</div>';
   }
   h+='<div class="r" style="margin-top:5px;opacity:.7">'+(s.a||'')+'</div></div>';
   return h;
@@ -327,7 +387,15 @@ function highlightNear(s){
 /* ---------- POI：canvas 自绘聚合 ---------- */
 var cvs=document.createElement('canvas');
 cvs.className='poiCanvas';
-document.getElementById('map').appendChild(cvs);
+/* 挂进 leaflet 的 map-pane（而不是 #map），这样 z-index 才能跟 popup/marker 正确排序；
+   map-pane 自身有 translate3d，需要在绘制时抵消 */
+map.getPanes().mapPane.appendChild(cvs);
+function syncCanvasTransform(){
+  var t=map.getPanes().mapPane.style.transform||'';
+  var m=t.match(/translate3d\(\s*(-?[\d.]+)px[, ]+(-?[\d.]+)px/);
+  var tx=m?parseFloat(m[1]):0, ty=m?parseFloat(m[2]):0;
+  cvs.style.transform=(tx||ty)?'translate('+(-tx)+'px,'+(-ty)+'px)':'';
+}
 var HOT=[];   // 命中测试：[x,y,r,type,payload]
 
 function poiOK(p){
@@ -337,6 +405,7 @@ function poiOK(p){
 }
 
 function drawPOI(){
+  syncCanvasTransform();
   var size=map.getSize();
   var W=size.x, H=size.y;
   var dpr=window.devicePixelRatio||1;
@@ -364,8 +433,16 @@ function drawPOI(){
       var pt=apt([p[1],p[0]]);
       var k=(Math.floor(pt.x/CELL))+'|'+(Math.floor(pt.y/CELL));
       var c=grid[k];
-      if(!c){grid[k]=c={x:0,y:0,n:0,s:0,lat:0,lng:0}};
+      if(!c){grid[k]=c={x:0,y:0,n:0,s:0,lat:0,lng:0,br:{}}};
       c.x+=pt.x;c.y+=pt.y;c.n++;c.lat+=p[1];c.lng+=p[0];if(p[7]===1)c.s++;
+      var bb=p[6]||p[2];
+      if(bb){
+        var bo=c.br[bb];
+        if(!bo)bo=c.br[bb]={b:bb,n:0,s:0,c:0,cn:0,r:0,rn:0};
+        bo.n++; if(p[7]===1)bo.s++;
+        var cq=parseFloat(p[4]); if(cq>0){bo.c+=cq;bo.cn++}
+        var rq=parseFloat(p[3]); if(rq>0){bo.r+=rq;bo.rn++}
+      }
     }
     for(var k2 in grid){
       var c2=grid[k2],n=c2.n;
@@ -383,18 +460,63 @@ function drawPOI(){
         g.textAlign='center';g.textBaseline='middle';
         g.fillText(lbl,cx,cy+.5);
       }
-      if(n>3)HOT.push({x:cx,y:cy,r:Math.max(r,8),t:'c',n:n,lat:c2.lat/n,lng:c2.lng/n});
+      if(n>3)HOT.push({x:cx,y:cy,r:Math.max(r,8),t:'c',n:n,s:c2.s,br:c2.br,lat:c2.lat/n,lng:c2.lng/n});
     }
   }else{
+    var pts=[];
     for(var j=0;j<POI.length;j++){
       var q=POI[j];
       if(q[0]<w||q[0]>e||q[1]<so||q[1]>nn)continue;
       if(!poiOK(q))continue;
       var pp=apt([q[1],q[0]]);
-      g.beginPath();g.arc(pp.x,pp.y,q[7]===1?3.4:2.6,0,6.2832);
-      g.fillStyle=q[7]===1?'rgba(220,38,38,.88)':'rgba(148,163,184,.55)';g.fill();
+      pts.push({x:pp.x,y:pp.y,q:q});
+    }
+    for(var j2=0;j2<pts.length;j2++){
+      var o2=pts[j2],qq=o2.q;
+      g.beginPath();g.arc(o2.x,o2.y,qq[7]===1?3.4:2.6,0,6.2832);
+      g.fillStyle=qq[7]===1?'rgba(220,38,38,.88)':'rgba(148,163,184,.55)';g.fill();
       g.lineWidth=.6;g.strokeStyle='rgba(255,255,255,.9)';g.stroke();
-      if(q[7]===1)HOT.push({x:pp.x,y:pp.y,r:5,t:'p',p:q,lat:q[1],lng:q[0]});
+      if(qq[7]===1)HOT.push({x:o2.x,y:o2.y,r:5,t:'p',p:qq,lat:qq[1],lng:qq[0]});
+    }
+    /* 品牌级标签：同品牌只标一次（取离屏幕中心最近的点）+ 矩形碰撞避让 */
+    var sp=pts.filter(function(o3){return o3.q[7]===1});
+    var bm={},midx=W/2,midy=H/2;
+    for(var j4=0;j4<sp.length;j4++){
+      var o5=sp[j4],nm2=o5.q[6]||o5.q[2];
+      if(!nm2)continue;
+      var dd2=(o5.x-midx)*(o5.x-midx)+(o5.y-midy)*(o5.y-midy);
+      var bo2=bm[nm2];
+      if(!bo2)bm[nm2]={x:o5.x,y:o5.y,n:1,best:dd2};
+      else{bo2.n++;if(dd2<bo2.best){bo2.best=dd2;bo2.x=o5.x;bo2.y=o5.y}}
+    }
+    var lb=[];for(var k3 in bm)lb.push({b:k3,x:bm[k3].x,y:bm[k3].y,n:bm[k3].n,best:bm[k3].best});
+    /* 只标「连锁品牌」或「视野内≥2家」的品牌，单店杂牌不标，否则满屏噪声 */
+    lb=lb.filter(function(o7){return o7.n>=2||CHAIN.indexOf(o7.b)>=0});
+    lb.sort(function(a,b){return a.best-b.best});
+    g.font='600 9.5px -apple-system,PingFang SC,sans-serif';
+    g.textAlign='left';g.textBaseline='middle';
+    var boxes=[],CAP=26;
+    for(var j5=0;j5<lb.length&&boxes.length<CAP;j5++){
+      var o6=lb[j5];
+      var lbl=o6.b+(o6.n>1?' ×'+o6.n:'');
+      var tw2=g.measureText(lbl).width+8;
+      var cand=[[o6.x+6,o6.y-8],[o6.x-tw2-6,o6.y-8],[o6.x+6,o6.y+3],[o6.x-tw2-6,o6.y+3]];
+      for(var c4=0;c4<cand.length;c4++){
+        var bx=cand[c4][0],by=cand[c4][1];
+        if(bx<2||by<2||bx+tw2>W-2||by+15>H-2)continue;
+        var hit=false;
+        for(var z8=0;z8<boxes.length;z8++){
+          var B2=boxes[z8];
+          if(bx<B2[0]+B2[2]&&bx+tw2>B2[0]&&by<B2[1]+B2[3]&&by+15>B2[1]){hit=true;break}
+        }
+        if(hit)continue;
+        boxes.push([bx,by,tw2,15]);
+        g.fillStyle='rgba(255,255,255,.8)';
+        g.fillRect(bx,by,tw2,14.6);
+        g.fillStyle='#B91C1C';
+        g.fillText(lbl,bx+4,by+7.8);
+        break;
+      }
     }
   }
 }
@@ -410,12 +532,33 @@ cvs.addEventListener('click',function(ev){
   }
   if(!best)return;
   if(best.t==='c'){
-    var nz=map.getZoom()+2;
-    map.setView([best.lat,best.lng],Math.min(nz,17));
+    poiPop.setLatLng([best.lat,best.lng]).setContent(clusterPopup(best)).openOn(map);
   }else{
     poiPop.setLatLng([best.lat,best.lng]).setContent(poiPopup(best.p)).openOn(map);
   }
 });
+/* 聚合圈点开：先给品牌构成，想细看再放大 */
+function clusterPopup(c){
+  var a=[];for(var k in c.br)a.push(c.br[k]);
+  a.sort(function(x,y){return y.n-x.n||y.s-x.s});
+  var loose=c.n-(c.s||0);
+  var h='<div class="pop"><div class="t">这一片 '+c.n+' 家同行</div>'+
+    '<div class="r">同类 '+(c.s||0)+' 家 · 泛同行 '+loose+' 家</div>';
+  if(a.length){
+    h+='<hr><div class="r" style="margin-bottom:3px">品牌构成</div>';
+    a.slice(0,9).forEach(function(o){
+      var avg=o.cn?Math.round(o.c/o.cn):0;
+      var rg=o.rn?(o.r/o.rn).toFixed(1):'—';
+      h+='<div class="l"><span>'+(CHAIN.indexOf(o.b)>=0?'<b style="color:#F04438">链</b> ':'')+o.b+'</span>'+
+         '<b>'+o.n+'家 '+(avg?bandTag(avg):'')+' ★'+rg+'</b></div>';
+    });
+    if(a.length>9)h+='<div class="r" style="opacity:.65;margin-top:2px">另有 '+(a.length-9)+' 个品牌</div>';
+  }
+  h+='<hr><div class="r" style="color:#007AFF;cursor:pointer;font-weight:600" '+
+     'onclick="zoomHere('+c.lat+','+c.lng+')">放大看具体点位 →</div></div>';
+  return h;
+}
+window.zoomHere=function(lat,lng){map.setView([lat,lng],Math.min(map.getZoom()+2,17))};
 var poiTimer=null;
 function refreshPOI(delay){
   clearTimeout(poiTimer);
@@ -428,13 +571,15 @@ function poiPopup(p){
   if(p[6])h+='<div class="r">品牌：'+p[6]+(CHAIN.indexOf(p[6])>=0?' · <b style="color:#F04438">连锁</b>':'')+'</div>';
   h+='<hr>';
   if(p[3])h+='<div class="l"><span>评分</span><b>'+p[3]+'</b></div>';
-  if(p[4])h+='<div class="l"><span>人均</span><b>¥'+p[4]+'</b></div>';
+  if(p[4])h+='<div class="l"><span>人均</span><b>'+bandTag(p[4])+' ¥'+p[4]+'</b></div>';
+  else h+='<div class="l"><span>人均</span><b>'+bandTag(0)+'</b></div>';
   if(p[5])h+='<div class="l"><span>营业至</span><b>'+Math.floor(p[5]%24)+':'+(p[5]%1?'30':'00')+'</b></div>';
   h+='<div class="l"><span>档位</span><b>'+(p[7]===1?'同类':'泛同行')+'</b></div>';
   if(p[8])h+='<div class="r" style="margin-top:4px;opacity:.75">'+p[8]+'</div>';
   return h+'</div>';
 }
 
+map.on('move',function(){try{syncCanvasTransform()}catch(e){}});
 map.on('moveend',function(){refreshPOI(40)});
 map.on('zoomend',function(){refreshPOI(40)});
 map.on('resize',function(){refreshPOI(40)});
@@ -448,6 +593,25 @@ function item(o,i){
     '<div class="sub">'+(o.sub||'')+'</div>'+(o.bar!=null?bar(o.bar,o.col||'#007AFF'):'')+'</div>'+
     '<div class="val" style="color:'+(o.col||'inherit')+'">'+(o.val||'')+'</div></div>';
 }
+/* 各品牌客单价统计（懒计算，一次遍历缓存） */
+var BCOST=null;
+function brandCost(){
+  if(BCOST)return BCOST;
+  var m={};
+  for(var i=0;i<POI.length;i++){
+    var p=POI[i],b=p[6];
+    if(!b)continue;
+    var v=parseFloat(p[4]);
+    if(!(v>0))continue;
+    var o=m[b];
+    if(!o)o=m[b]={s:0,n:0,mn:1e9,mx:0};
+    o.s+=v;o.n++;if(v<o.mn)o.mn=v;if(v>o.mx)o.mx=v;
+  }
+  BCOST={};
+  for(var k in m)BCOST[k]={avg:Math.round(m[k].s/m[k].n),mn:Math.round(m[k].mn),mx:Math.round(m[k].mx),n:m[k].n};
+  return BCOST;
+}
+
 function render(){
   var rows=[], t=state.tab, vis=visibleStores();
   if(t==='rank'){
@@ -473,9 +637,12 @@ function render(){
         val:c.avg+'分',col:LVCOL[c.avg>=80?'极高':c.avg>=60?'高':c.avg>=40?'中':'低'],bar:c.avg};
     });
   }else if(t==='brand'){
+    var bc=brandCost();
     rows=BRANDS.slice(0,40).map(function(b){
-      return {nm:b.b,sub:'POI '+b.poi+' · 覆盖 '+b.stores+' 家店 3km 内',
-        val:b.hit+'家贴脸',col:'#DC2626',bar:Math.min(100,b.hit*4)};
+      var c=bc[b.b];
+      var sub='POI '+b.poi+' · '+b.stores+'店';
+      if(c){var bd2=band(c.avg);if(bd2)sub+=' · '+bd2;}
+      return {nm:b.b,sub:sub,val:b.hit+'家贴脸',col:'#DC2626',bar:Math.min(100,b.hit*4)};
     });
   }else if(t==='loose'){
     rows=vis.sort(function(a,b){return (b.n500l-b.n500)-(a.n500l-a.n500)}).slice(0,40).map(function(s){
