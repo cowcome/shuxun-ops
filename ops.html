@@ -1392,6 +1392,22 @@ function matchStore(name){
   }
   return best;
 }
+// 2026-12-21：平台门店ID → 标准名。平台账单里的门店名若还是旧广场写法（如「南海…广场店」），
+// 直接用「消费门店Id / 核销门店ID」兜底匹配，不依赖名字写法
+function matchStoreById(v, kind){
+  const id = String(v==null?'':v).trim();
+  if(!id || !storeMaster.length) return null;
+  const col = kind === 'mt' ? 'meituan_id' : 'douyin_id';
+  for(const x of storeMaster){ if(x.std_name && String(x[col]||'').trim() === id) return x.std_name; }
+  return null;
+}
+function idColIdx(hd, prefix){
+  for(let i=0;i<hd.length;i++){
+    const t = String(hd[i]==null?'':hd[i]).replace(/\s/g,'');
+    if(t.indexOf(prefix) >= 0 && /id$/i.test(t)) return i;
+  }
+  return -1;
+}
 function onFile(type, input){
   const f = input.files && input.files[0];
   const st = $('st'+({mt:'Mt',dy:'Dy',ng:'Ng',yz:'Yz'})[type]);
@@ -1496,6 +1512,7 @@ function parseMt(aoa){
   if(hr < 0) throw new Error('美团表找不到表头（应含「消费门店」）');
   const hd = aoa[hr];
   const iType = colIdx(hd, ['收益类型']), iStore = colIdx(hd, ['消费门店']);
+  const iStoreId = idColIdx(hd, '消费门店');
   const iGid  = colIdx(hd, ['团购ID','通兑券ID']);
   const iName = colIdx(hd, ['套餐名','套餐名称']);
   let iSettle = -1, iFee = -1;
@@ -1516,7 +1533,7 @@ function parseMt(aoa){
     const isVerify = ty.indexOf('已核销') >= 0;
     const isRefund = ty.indexOf('已消费退') >= 0 || ty.indexOf('撤销核销') >= 0;
     if(!isVerify && !isRefund) continue;
-    const std = matchStore(row[iStore]);
+    const std = matchStoreById(iStoreId>=0 ? row[iStoreId] : '', 'mt') || matchStore(row[iStore]);
     if(!std){ unmatched[String(row[iStore])] = (unmatched[String(row[iStore])]||0)+1; continue; }
     // 2026-10-15 修改：次卡整组属内购，不计入真实业绩/人数（剔除整行，不依赖券码是否填全）
     if(iName>=0 && String(row[iName]==null?'':row[iName]).indexOf('次')>=0) continue;
@@ -1540,6 +1557,7 @@ function parseDy(aoa){
   const iStore = colIdx(hd, ['核销门店']), iStatus = colIdx(hd, ['核销状态']);
   const iGid = colIdx(hd, ['商品ID']), iRecv = colIdx(hd, ['订单实收']);
   const iCode = colIdx(hd, ['券码']);
+  const iStoreId = idColIdx(hd, '核销门店');
   const iName = colIdx(hd, ['套餐名','套餐名称','商品名称','商品名']);
   if(iRecv < 0) throw new Error('抖音表缺少「订单实收」列');
   const innerIdSet = getInnerIdSet();
@@ -1552,7 +1570,7 @@ function parseDy(aoa){
     // 所以必须排除、不能累加。旧版靠「已撤销核销」里不含连续「已核销」三字才碰巧跳过，
     // 太脆弱（万一抖音改成「已核销（已撤销）」就会多算），改为显式排除。
     if(stt.indexOf('撤销') >= 0 || stt.indexOf('退') >= 0) continue;
-    const std = matchStore(row[iStore]);
+    const std = matchStoreById(iStoreId>=0 ? row[iStoreId] : '', 'dy') || matchStore(row[iStore]);
     // 2026-10-15 修改：次卡整组属内购，不计入真实业绩/人数（抖音暂时无次卡内购，口径对齐）
     if(iName>=0 && String(row[iName]==null?'':row[iName]).indexOf('次')>=0) continue;
     const gid = String(row[iGid]==null?'':row[iGid]).trim();
